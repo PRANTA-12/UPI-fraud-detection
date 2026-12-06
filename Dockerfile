@@ -22,6 +22,8 @@ COPY --chown=sentinel:sentinel streaming ./streaming
 COPY --chown=sentinel:sentinel static ./static
 COPY --chown=sentinel:sentinel models ./models
 COPY --chown=sentinel:sentinel scripts ./scripts
+COPY --chown=sentinel:sentinel alembic.ini ./alembic.ini
+COPY --chown=sentinel:sentinel migrations ./migrations
 
 USER sentinel
 

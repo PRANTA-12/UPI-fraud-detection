@@ -38,10 +38,30 @@ def update_settings(body: PlatformSettings, request: Request, user: User = Depen
 
 
 @router.get("/admin/audit")
-def audit_log(request: Request, user: User = Depends(require_role("admin")),
-              page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100)):
-    total = db.query_one("SELECT count(*) AS n FROM audit_log")["n"]
-    rows = db.query_all("SELECT audit_id, ts, username, action, ip, detail FROM audit_log "
-                        "ORDER BY ts DESC LIMIT %s OFFSET %s", (page_size, (page - 1) * page_size))
-    return {"items": rows, "page": page, "page_size": page_size, "total": total,
-            "total_pages": max(1, math.ceil(total / page_size))}
+def audit_log(
+    request: Request,
+    user: User = Depends(require_role("admin")),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100)
+):
+    total = db.query_one(
+        "SELECT count(*) AS n FROM audit_log"
+    )["n"]
+
+    rows = db.query_all(
+        """
+        SELECT audit_id, created_at, username, action, ip, detail
+        FROM audit_log
+        ORDER BY created_at DESC
+        LIMIT %s OFFSET %s
+        """,
+        (page_size, (page - 1) * page_size)
+    )
+
+    return {
+        "items": rows,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "total_pages": max(1, math.ceil(total / page_size))
+    }

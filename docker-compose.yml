@@ -1,4 +1,4 @@
-# UPI SENTINEL - local stack.   docker compose up -d --build
+﻿# UPI SENTINEL - local stack.   docker compose up -d --build
 # Required in .env: POSTGRES_PASSWORD, REDIS_PASSWORD, JWT_SECRET, ADMIN_PASSWORD  (python scripts/generate_env.py)
 
 x-app-env: &app-env
@@ -48,13 +48,13 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: upi-fraud-redis
+    container_name: upi-fraud-redis-compose
     restart: unless-stopped
     command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
     ports: ["127.0.0.1:6379:6379"]
-    volumes: [redis_data:/data]
+    volumes: [redis_live_data:/data]
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping 2>/dev/null | grep -q PONG"]
       interval: 5s
@@ -64,7 +64,7 @@ services:
   migrate:                         # one-shot: applies Alembic migrations (non-destructive) then exits
     build: .
     image: upi-sentinel:latest
-    command: ["python", "-m", "alembic", "upgrade", "head"]
+    command: ["python", "-m", "alembic", "-c", "/app/alembic.ini", "upgrade", "head"]
     environment: *app-env
     depends_on:
       db: {condition: service_healthy}
@@ -87,7 +87,7 @@ services:
       PRODUCER_MIN_DELAY_MS: ${PRODUCER_MIN_DELAY_MS:-200}
       PRODUCER_MAX_DELAY_MS: ${PRODUCER_MAX_DELAY_MS:-1500}
     volumes: ["./models:/app/models:ro"]
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8001:10000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -164,3 +164,6 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  redis_live_data:
+    external: true
+    name: python_redis_live_20261203

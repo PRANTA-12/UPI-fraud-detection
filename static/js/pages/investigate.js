@@ -34,13 +34,88 @@ export async function mount(root, ctx) {
         panel("Model version comparison", cmp.error ? "" : cmp.note, cmp.error ? errorState(cmp.error) : dataTable({ rows: cmp.versions, columns: [{ key: "model_version", label: "Version" }, { label: "Re-scored now", align: "r", render: (r) => (r.rescored_probability === null || r.rescored_probability === undefined ? "n/a" : fmt.prob(r.rescored_probability)) }, { label: "Decision", render: (r) => (r.rescored_class === undefined ? "–" : classTag(r.rescored_class)) }, { label: "Stored score", align: "r", render: (r) => (r.stored_prediction ? fmt.prob(r.stored_prediction.fraud_probability) : "–") }, { label: "Risk", render: (r) => riskBadge(r.risk_level) }] }))));
     if (ex.error) clear(shapHost).append(errorState(ex.error));
     else {
-      const c = ex.contributions;
-      chartInto(shapHost, { type: "bar", ariaLabel: "Feature contributions", data: { labels: c.map((x) => x.feature), datasets: [{ data: c.map((x) => x.contribution), backgroundColor: c.map((x) => (x.contribution > 0 ? COLORS.high : COLORS.low)), borderRadius: 4 }] }, options: { indexAxis: "y", plugins: { legend: { display: false }, tooltip: { callbacks: { label: (i) => `${i.parsed.x > 0 ? "increases" : "decreases"} fraud risk by ${Math.abs(i.parsed.x).toFixed(2)} log-odds (value ${c[i.dataIndex].value.toFixed(3)})` } } }, scales: { x: axisOpts({ title: { display: true, text: "← lowers risk · raises risk →" } }), y: { grid: { display: false } } } } }, "chart-box tall");
-      shapHost.append(el("div", { class: "legend-note" }, "Red bars push the score toward fraud, green toward legitimate. ", ex.method_note));
+      const c = Array.isArray(ex.contributions)
+        ? ex.contributions.filter(
+            (x) => Number.isFinite(Number(x.contribution))
+          )
+        : [];
+
+      if (!c.length) {
+        clear(shapHost).append(
+          emptyState("No SHAP contributions", "The explanation returned no feature values.")
+        );
+      } else {
+        const sorted = [...c].sort(
+          (a, b) => Math.abs(b.contribution) - Math.abs(a.contribution)
+        );
+
+        chartInto(shapHost, {
+          type: "bar",
+          ariaLabel: "SHAP feature contributions",
+          data: {
+            labels: sorted.map((x) => x.feature),
+            datasets: [{
+              label: "SHAP contribution",
+              data: sorted.map((x) => Number(x.contribution)),
+              backgroundColor: sorted.map(
+                (x) => Number(x.contribution) > 0 ? COLORS.high : COLORS.low
+              ),
+              borderRadius: 4,
+              barThickness: 14
+            }]
+          },
+          options: {
+            indexAxis: "y",
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  label: (i) =>
+                    `${i.parsed.x > 0 ? "Increases" : "Decreases"} fraud risk: ${i.parsed.x.toFixed(3)} log-odds`
+                }
+              }
+            },
+            scales: {
+              x: {
+                type: "linear",
+                min: -5,
+                max: 5,
+                ticks: {
+                  stepSize: 1
+                },
+                grid: {
+                  color: COLORS.grid
+                },
+                title: {
+                  display: true,
+                  text: "Negative = lowers risk | Positive = raises risk"
+                  }
+                },
+              y: {
+                type: "category",
+                grid: {
+                  display: false
+                }
+              }
+            }
+          }
+        }, "chart-box tall");
+      }
     }
     featHost.append(el("dl", { class: "kv", style: "margin-bottom:12px" }, el("dt", {}, "Transaction ID"), el("dd", {}, t.transaction_id), el("dt", {}, "Elapsed time (s)"), el("dd", {}, fmt.num(t.transaction_time, 0))),
       el("details", {}, el("summary", { style: "cursor:pointer;color:var(--accent-2)" }, "Show V1–V28 feature values"),
-        el("div", { class: "table-wrap", style: "margin-top:8px;max-height:260px" }, el("table", {}, el("tbody", {}, Object.entries(d.features).map(([k, v]) => el("tr", {}, el("td", { class: "mono" }, k.toUpperCase()), el("td", { class: "r num mono" }, Number(v).toFixed(4)))))))),
+        el("div", { class: "table-wrap", style: "margin-top:8px;max-height:260px" }, el("table", {}, el("tbody", {}, Object.entries(d.features || {}).map(([k, v]) =>
+  el("tr", {},
+    el("td", { class: "mono" }, String(k).toUpperCase()),
+    el("td", { class: "r num mono" },
+      Number.isFinite(Number(v))
+        ? Number(v).toFixed(4)
+        : "–"
+    )
+  )
+))))),
       el("div", { class: "legend-note" }, d.feature_note));
   }
   if (ctx.params[0]) go(ctx.params[0]); else result.append(emptyState("Enter a transaction ID to begin", "Tip: click any row on the Live Monitoring page to jump here."));

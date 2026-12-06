@@ -93,10 +93,26 @@ def _predict_sync(txn_id: int) -> dict:
 
 @router.get("/stream/status", dependencies=[Depends(legacy_guard("viewer"))])
 async def stream_status(request: Request):
-    """Original keys (stream, pending_length, consumer_groups) kept; new keys added."""
-    from api.routers.system import stream_snapshot
-    snap = await stream_snapshot(request.app.state.redis)
-    if snap["redis"]["status"] != "up":
-        raise HTTPException(503, "Redis unavailable")
-    return {"stream": snap["stream"], "pending_length": snap["length"], "consumer_groups": snap["groups"],
-            "length": snap["length"], "groups": snap["groups"], "dlq_length": snap["dlq_length"], "redis": snap["redis"]}
+    from core.redis_client import get_async_redis
+
+    r = get_async_redis()
+
+    try:
+        from api.routers.system import stream_snapshot
+
+        snap = await stream_snapshot(r)
+
+        if snap["redis"]["status"] != "up":
+            raise HTTPException(status_code=503, detail="Redis unavailable")
+
+        return {
+            "stream": snap["stream"],
+            "pending_length": snap["length"],
+            "consumer_groups": snap["groups"],
+            "length": snap["length"],
+            "groups": snap["groups"],
+            "dlq_length": snap["dlq_length"],
+            "redis": snap["redis"]
+        }
+    finally:
+        await r.aclose()

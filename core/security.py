@@ -25,18 +25,43 @@ def verify_password(password: str, hashed: str) -> bool:
         return False
 
 
+
 def create_token(username: str, role: str) -> tuple[str, int]:
     s = get_settings()
-    exp = datetime.now(timezone.utc) + timedelta(minutes=s.access_token_minutes)
-    token = jwt.encode({"sub": username, "role": role, "exp": exp, "iat": datetime.now(timezone.utc)},
-                       s.jwt_secret or "test-secret-not-for-production-use-000000", algorithm=s.jwt_algorithm)
+
+    if not s.jwt_secret or len(s.jwt_secret) < 32:
+        raise RuntimeError("JWT_SECRET is missing or too short")
+
+    exp = datetime.now(timezone.utc) + timedelta(
+        minutes=s.access_token_minutes
+    )
+
+    token = jwt.encode(
+        {
+            "sub": username,
+            "role": role,
+            "exp": exp,
+            "iat": datetime.now(timezone.utc),
+        },
+        s.jwt_secret,
+        algorithm=s.jwt_algorithm,
+    )
+
     return token, s.access_token_minutes * 60
 
 
 def decode_token(token: str) -> dict:
     s = get_settings()
-    return jwt.decode(token, s.jwt_secret or "test-secret-not-for-production-use-000000",
-                      algorithms=[s.jwt_algorithm])
+
+    if not s.jwt_secret or len(s.jwt_secret) < 32:
+        raise RuntimeError("JWT_SECRET is missing or too short")
+
+    return jwt.decode(
+        token,
+        s.jwt_secret,
+        algorithms=[s.jwt_algorithm],
+    )
+
 
 
 class User(dict):

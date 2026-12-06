@@ -1,0 +1,18 @@
+
+# SENTINEL development and testing dependencies
+
+# Runtime + ML + explainability dependencies
+-r requirements-ml.txt
+
+# Test framework
+pytest
+pytest-cov
+
+# Redis testing
+fakeredis
+
+# Temporary PostgreSQL server for automated tests
+pgserver
+
+# FastAPI / Starlette TestClient dependency
+httpx

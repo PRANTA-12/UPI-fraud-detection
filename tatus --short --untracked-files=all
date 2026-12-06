@@ -1,0 +1,27 @@
+warning: in the working copy of '.dockerignore', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of '.gitignore', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'Dockerfile', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'api/routers/legacy.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'api/routers/settings.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'api/routers/system.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'core/redis_client.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'static/index.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'static/js/pages/investigate.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'static/js/ui.js', LF will be replaced by CRLF the next time Git touches it
+ .dockerignore                  |  17 [32m+[m[31m-[m
+ .gitignore                     |  15 [32m++[m
+ Dockerfile                     |   2 [32m+[m
+ api/main.py                    | 478 [32m++++++[m[31m-----------------------------------[m
+ api/routers/legacy.py          |  30 [32m++[m[31m-[m
+ api/routers/settings.py        |  34 [32m++[m[31m-[m
+ api/routers/system.py          |  60 [32m+++++[m[31m-[m
+ api/ws.py                      |   1 [32m+[m
+ core/db.py                     |  77 [32m++++++[m[31m-[m
+ core/redis_client.py           |   3 [32m+[m
+ docker-compose.yml             |  13 [32m+[m[31m-[m
+ static/index.html              |   6 [32m+[m[31m-[m
+ static/js/api.js               |   1 [32m+[m
+ static/js/live.js              |   8 [32m+[m[31m-[m
+ static/js/pages/investigate.js |  83 [32m++++++[m[31m-[m
+ static/js/ui.js                |  59 [32m++++[m[31m-[m
+ 16 files changed, 436 insertions(+), 451 deletions(-)

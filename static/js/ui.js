@@ -137,15 +137,64 @@ function theme() {
   C.defaults.plugins.tooltip.borderWidth = 1; C.defaults.plugins.tooltip.padding = 10;
 }
 /** Creates (or updates in place) a chart inside `host`. Returns {update(config)}. */
+
+
 export function chartInto(host, config, height = "chart-box") {
   theme();
-  if (!window.Chart) { clear(host).append(errorState(new Error("Chart library failed to load"))); return null; }
-  let canvas = host.querySelector("canvas");
-  if (host._chart && canvas) { host._chart.data = config.data; if (config.options) host._chart.options = config.options; host._chart.update(); return host._chart; }
-  clear(host); const box = el("div", { class: height }); canvas = el("canvas", { role: "img", "aria-label": config.ariaLabel || "chart" }); box.append(canvas); host.append(box);
-  host._chart = new window.Chart(canvas.getContext("2d"), config);
+
+  if (!window.Chart) {
+    clear(host).append(
+      errorState(new Error("Chart library failed to load"))
+    );
+    return null;
+  }
+
+  // 1. Destroy any orphaned charts whose canvases were removed.
+  for (const chart of Object.values(window.Chart.instances)) {
+    if (!chart.canvas || !chart.canvas.isConnected) {
+      chart.destroy();
+    }
+  }
+
+  // 2. Destroy the chart previously owned by this host.
+  if (host._chart) {
+    host._chart.destroy();
+    host._chart = null;
+  }
+
+  // 3. Destroy any chart attached to the existing canvas.
+  const oldCanvas = host.querySelector("canvas");
+
+  if (oldCanvas) {
+    const existingChart = window.Chart.getChart(oldCanvas);
+
+    if (existingChart) {
+      existingChart.destroy();
+    }
+  }
+
+  // 4. Create a fresh canvas.
+  clear(host);
+
+  const box = el("div", { class: height });
+
+  const canvas = el("canvas", {
+    role: "img",
+    "aria-label": config.ariaLabel || "chart"
+  });
+
+  box.append(canvas);
+  host.append(box);
+
+  // 5. Create exactly one chart.
+  host._chart = new window.Chart(
+    canvas.getContext("2d"),
+    config
+  );
+
   return host._chart;
 }
+
 export function destroyCharts(root) { root.querySelectorAll("*").forEach((n) => { if (n._chart) { n._chart.destroy(); n._chart = null; } }); }
 export const axisOpts = (extra = {}) => ({ grid: { color: COLORS.grid }, ticks: { maxTicksLimit: 8 }, ...extra });
 

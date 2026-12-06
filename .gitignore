@@ -21,3 +21,18 @@ mlflow.db
 !models/versions/**/*.pkl
 
 
+# Local database and Redis backups
+db-backups/
+redis-backups/
+redis-recovery-copy/
+*.rdb
+*.bak
+redis_backup.tar.gz
+# Generated local audit files
+audit_backend_source.txt
+audit_frontend_source.txt
+audit_infrastructure_source.txt
+audit_inventory.csv
+# Local archive files
+ml.zip
+tests.zip

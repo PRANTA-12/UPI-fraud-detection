@@ -1,4 +1,5 @@
 import time
+import json
 
 from fastapi import APIRouter, Depends, Request
 from starlette.concurrency import run_in_threadpool
@@ -66,6 +67,15 @@ async def system_health(request: Request):
     except Exception:
         model = None
     lag = (group or {}).get("lag")
+    unresolved_dlq = (
+        await run_in_threadpool(
+            count_unresolved_dlq,
+            request.app.state.sync_redis,
+            s
+        )
+        if redis_ok and db_ok
+        else None
+    )
     components = {
         "api": {"status": "operational", "latency": api_latency.snapshot()},
         "postgresql": {"status": _status(db_ok), "latency_ms": db_ms},
@@ -75,8 +85,16 @@ async def system_health(request: Request):
                       "note": "A consumer is live if its heartbeat is < 15 s old."},
         "producer": {"status": ("operational" if any(p["age_s"] < 15 for p in producers) else "idle") if redis_ok else "down",
                      "instances": producers},
-        "dead_letter_queue": {"status": "degraded" if (snap["dlq_length"] or 0) > 0 else "operational",
-                              "size": snap["dlq_length"], "recent": snap["dlq_recent"]},
+                "dead_letter_queue": {
+            "status": (
+                "operational"
+                if unresolved_dlq == 0
+                else "degraded"
+            ),
+            "size": snap["dlq_length"],
+            "unresolved": unresolved_dlq,
+            "recent": snap["dlq_recent"],
+        },
         "websocket": {"status": "operational", "connections": len(manager.clients),
                       "messages_sent": manager.messages_sent},
         "model": {"status": "operational" if model else "down", "active_version": model},
@@ -88,3 +106,41 @@ async def system_health(request: Request):
             "throughput": {"predictions_last_60s": perf["last_60s"], "tps_60s": perf["last_60s"] / 60.0,
                            "total_predictions": perf["total"], "stream_predictions": perf["stream_total"]},
             "disclaimer": "Only measured values are shown. CPU/RAM are not reported by this service."}
+
+def count_unresolved_dlq(r, s) -> int:
+    """Count DLQ messages without a completed database prediction."""
+    unresolved = 0
+
+    entries = r.xrange(s.dlq_stream_name)
+
+    for msg_id, fields in entries:
+        try:
+            payload = json.loads(fields.get("data") or "{}")
+
+            transaction_id = payload.get(
+                "transaction_id",
+                payload.get("TransactionID")
+            )
+
+            if transaction_id is None:
+                unresolved += 1
+                continue
+
+            prediction = db.query_one(
+                """
+                SELECT prediction_id
+                FROM fraud_predictions
+                WHERE transaction_id = %s
+                  AND status = 'completed'
+                LIMIT 1
+                """,
+                (int(transaction_id),)
+            )
+
+            if not prediction:
+                unresolved += 1
+
+        except Exception:
+            unresolved += 1
+
+    return unresolved

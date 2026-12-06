@@ -1,17 +1,25 @@
-"""WebSocket fan-out: ONE Redis pub/sub subscription, broadcast to every connected browser."""
+
+"""WebSocket fan-out using short-lived, single-use Redis tickets."""
 import asyncio
 import json
 import logging
 
-import jwt
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from core.config import get_settings
-from core.security import decode_token
+from core.security import ROLE_RANK
 
 log = logging.getLogger("api.ws")
 router = APIRouter()
 MAX_CONNECTIONS = 200
+
+CONSUME_TICKET = """
+local value = redis.call('GET', KEYS[1])
+if value then
+    redis.call('DEL', KEYS[1])
+end
+return value
+"""
 
 
 class ConnectionManager:
@@ -39,40 +47,76 @@ async def pubsub_listener(app) -> None:
     """Runs for the life of the app; reconnects on Redis failure."""
     channel = get_settings().alert_channel
     while True:
+        ps = None
         try:
             ps = app.state.redis.pubsub()
             await ps.subscribe(channel)
             async for msg in ps.listen():
                 if msg.get("type") == "message":
-                    manager.last_message_at = asyncio.get_event_loop().time()
+                    manager.last_message_at = asyncio.get_running_loop().time()
                     if manager.clients:
                         await manager.broadcast(msg["data"])
         except asyncio.CancelledError:
             raise
-        except Exception as e:
-            log.warning("pubsub listener error, retrying", extra={"error": str(e)})
+        except Exception:
+            log.exception("Redis Pub/Sub listener error; retrying")
             await asyncio.sleep(2)
+        finally:
+            if ps is not None:
+                try:
+                    await ps.unsubscribe(channel)
+                    await ps.aclose()
+                except Exception:
+                    pass
 
 
 @router.websocket("/ws/live")
-async def live(ws: WebSocket, token: str | None = None):
-    s = get_settings()
-    if s.ws_require_auth and s.auth_required:
-        try:
-            decode_token(token or "")
-        except jwt.PyJWTError:
-            await ws.close(code=4401)          # 4401 = unauthorised
+async def live(ws: WebSocket, ticket: str | None = None):
+    settings = get_settings()
+
+    if settings.ws_require_auth and settings.auth_required:
+        if not ticket:
+            await ws.accept()
+            await ws.close(code=4401)
             return
+
+        try:
+            key = f"sentinel:ws_ticket:{ticket}"
+            raw = await ws.app.state.redis.eval(CONSUME_TICKET, 1, key)
+
+            if not raw:
+                await ws.accept()
+                await ws.close(code=4401)
+                return
+
+            payload = json.loads(raw)
+            if ROLE_RANK.get(payload.get("role"), 0) < ROLE_RANK["viewer"]:
+                await ws.accept()
+                await ws.close(code=4401)
+                return
+
+        except Exception:
+            log.exception("WebSocket ticket validation failed")
+            await ws.accept()
+            await ws.close(code=1013)
+            return
+
     if len(manager.clients) >= MAX_CONNECTIONS:
         await ws.close(code=4429)
         return
+
     await ws.accept()
     manager.clients.add(ws)
-    await ws.send_text(json.dumps({"type": "hello", "channel": s.alert_channel,
-                                   "connections": len(manager.clients)}))
+
+    await ws.send_text(json.dumps({
+        "type": "hello",
+        "channel": settings.alert_channel,
+        "connections": len(manager.clients),
+    }))
+
     try:
         while True:
-            msg = await ws.receive_text()      # clients may send "ping"
+            msg = await ws.receive_text()
             if msg == "ping":
                 await ws.send_text('{"type":"pong"}')
     except WebSocketDisconnect:
