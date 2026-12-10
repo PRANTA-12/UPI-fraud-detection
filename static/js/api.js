@@ -8,7 +8,6 @@ export const auth = {
   set(token, user) { sessionStorage.setItem(TOKEN_KEY, token); sessionStorage.setItem(USER_KEY, JSON.stringify(user)); },
   clear() { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(USER_KEY); },
   onUnauthorized(fn) { onUnauthorized = fn; },
-  triggerUnauthorized() { onUnauthorized(); },
 };
 
 export class ApiError extends Error {

@@ -1,9 +1,10 @@
 """Original endpoints. Paths, request and response fields are preserved (new fields are additive)."""
+import json
 import time
-from datetime import datetime, timezone
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
 from api.deps import audit
 from api.schemas import PredictRequest, PredictResponse
@@ -14,7 +15,7 @@ from core.platform_settings import load_settings
 from core.ratelimit import rate_limit
 from core.repository import fetch_transaction, insert_prediction
 from core.risk import risk_level
-from core.security import legacy_guard
+from core.security import User, legacy_guard
 
 router = APIRouter(tags=["core (original endpoints)"])
 
@@ -47,17 +48,14 @@ def health():
             "model_version": version}
 
 
-@router.post("/predict", response_model=PredictResponse,
-             dependencies=[Depends(legacy_guard("analyst")), Depends(rate_limit(60, 60, "predict"))])
-async def predict(body: PredictRequest, request: Request):
+@router.post("/predict", response_model=PredictResponse, dependencies=[Depends(rate_limit(60, 60, "predict"))])
+async def predict(body: PredictRequest, request: Request, user: User | None = Depends(legacy_guard("analyst"))):
     # sync DB/model work runs in the threadpool so the event loop stays free
-    from starlette.concurrency import run_in_threadpool
     result = await run_in_threadpool(_predict_sync, body.transaction_id)
-    audit_user = None
-    await run_in_threadpool(audit, request, audit_user, "predict", {"transaction_id": body.transaction_id})
+    await run_in_threadpool(audit, request, user.name if user else None, "predict",
+                            {"transaction_id": body.transaction_id})
     r = getattr(request.app.state, "redis", None)
     if r is not None:
-        import json
         try:
             await r.publish(get_settings().alert_channel, json.dumps({**result["event"]}, default=str))
         except Exception:
@@ -93,26 +91,11 @@ def _predict_sync(txn_id: int) -> dict:
 
 @router.get("/stream/status", dependencies=[Depends(legacy_guard("viewer"))])
 async def stream_status(request: Request):
-    from core.redis_client import get_async_redis
+    from api.routers.system import stream_snapshot
 
-    r = get_async_redis()
-
-    try:
-        from api.routers.system import stream_snapshot
-
-        snap = await stream_snapshot(r)
-
-        if snap["redis"]["status"] != "up":
-            raise HTTPException(status_code=503, detail="Redis unavailable")
-
-        return {
-            "stream": snap["stream"],
-            "pending_length": snap["length"],
-            "consumer_groups": snap["groups"],
-            "length": snap["length"],
-            "groups": snap["groups"],
-            "dlq_length": snap["dlq_length"],
-            "redis": snap["redis"]
-        }
-    finally:
-        await r.aclose()
+    snap = await stream_snapshot(request.app.state.redis)
+    if snap["redis"]["status"] != "up":
+        raise HTTPException(status_code=503, detail="Redis unavailable")
+    return {"stream": snap["stream"], "pending_length": snap["length"], "consumer_groups": snap["groups"],
+            "length": snap["length"], "groups": snap["groups"], "dlq_length": snap["dlq_length"],
+            "redis": snap["redis"]}

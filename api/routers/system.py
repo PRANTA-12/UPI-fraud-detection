@@ -85,16 +85,9 @@ async def system_health(request: Request):
                       "note": "A consumer is live if its heartbeat is < 15 s old."},
         "producer": {"status": ("operational" if any(p["age_s"] < 15 for p in producers) else "idle") if redis_ok else "down",
                      "instances": producers},
-                "dead_letter_queue": {
-            "status": (
-                "operational"
-                if unresolved_dlq == 0
-                else "degraded"
-            ),
-            "size": snap["dlq_length"],
-            "unresolved": unresolved_dlq,
-            "recent": snap["dlq_recent"],
-        },
+        "dead_letter_queue": {"status": "operational" if unresolved_dlq == 0 else "degraded",
+                              "size": snap["dlq_length"], "unresolved": unresolved_dlq,
+                              "recent": snap["dlq_recent"]},
         "websocket": {"status": "operational", "connections": len(manager.clients),
                       "messages_sent": manager.messages_sent},
         "model": {"status": "operational" if model else "down", "active_version": model},
@@ -107,40 +100,26 @@ async def system_health(request: Request):
                            "total_predictions": perf["total"], "stream_predictions": perf["stream_total"]},
             "disclaimer": "Only measured values are shown. CPU/RAM are not reported by this service."}
 
+DLQ_SCAN_LIMIT = 500
+
+
 def count_unresolved_dlq(r, s) -> int:
-    """Count DLQ messages without a completed database prediction."""
+    """DLQ messages that still have no completed prediction.
+
+    Bounded (newest DLQ_SCAN_LIMIT entries) and one SQL round-trip, so polling the health page stays cheap
+    however large the DLQ grows.
+    """
+    ids: list[int] = []
     unresolved = 0
-
-    entries = r.xrange(s.dlq_stream_name)
-
-    for msg_id, fields in entries:
+    for _msg_id, fields in r.xrevrange(s.dlq_stream_name, count=DLQ_SCAN_LIMIT):
         try:
             payload = json.loads(fields.get("data") or "{}")
-
-            transaction_id = payload.get(
-                "transaction_id",
-                payload.get("TransactionID")
-            )
-
-            if transaction_id is None:
-                unresolved += 1
-                continue
-
-            prediction = db.query_one(
-                """
-                SELECT prediction_id
-                FROM fraud_predictions
-                WHERE transaction_id = %s
-                  AND status = 'completed'
-                LIMIT 1
-                """,
-                (int(transaction_id),)
-            )
-
-            if not prediction:
-                unresolved += 1
-
-        except Exception:
-            unresolved += 1
-
+            ids.append(int(payload.get("transaction_id", payload.get("TransactionID"))))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            unresolved += 1                          # unparseable poison message can never be resolved
+    if ids:
+        rows = db.query_all("SELECT DISTINCT transaction_id FROM fraud_predictions "
+                            "WHERE status = 'completed' AND transaction_id = ANY(%s)", (list(set(ids)),))
+        done = {row["transaction_id"] for row in rows}
+        unresolved += sum(1 for i in ids if i not in done)
     return unresolved

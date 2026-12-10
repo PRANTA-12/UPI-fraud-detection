@@ -1,208 +1,147 @@
+"""SENTINEL API application factory.
+
+Wires together: structured logging, request-id + security-header + latency middleware, CORS allow-list,
+centralised error handling, Redis connections, first-admin seeding, the Redis->WebSocket alert relay,
+all routers and the static dashboard.
+"""
+from __future__ import annotations
+
 import asyncio
-import json
 import logging
-import os
+import re
+import time
+import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-import redis
-import redis.asyncio as aioredis
-from core.config import get_settings
-from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
-load_dotenv()
-get_settings.cache_clear()
+from api.errors import internal_error_response, register_exception_handlers
+from api.routers import analytics, auth, dashboard, legacy, models, settings as settings_router
+from api.routers import system, transactions
+from api.ws import manager, pubsub_listener, router as ws_router
+from core import db
+from core.config import get_settings
+from core.logging_config import setup_logging
+from core.metrics import api_latency
+from core.redis_client import get_async_redis, get_sync_redis
+from core.security import hash_password
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s"
-)
-
-logger = logging.getLogger(__name__)
-
-# =========================================================
-# FASTAPI APP
-# =========================================================
-
-app = FastAPI(
-    title="UPI Fraud Detection API",
-    description="Fraud detection API using XGBoost, PostgreSQL and a real-time Redis Streams pipeline",
-    version="2.0"
-)
-
-from api.routers.auth import router as auth_router
-from api.routers.settings import router as settings_router
-from api.routers.dashboard import router as dashboard_router
-from api.routers.system import router as system_router
-from api.routers.analytics import router as analytics_router
-from api.routers.models import router as models_router
-from api.routers.transactions import router as transactions_router
-from api.routers.legacy import router as legacy_router
-from api.ws import router as ws_router, manager
-
-app.include_router(auth_router)
-app.include_router(settings_router)
-app.include_router(dashboard_router)
-app.include_router(system_router)
-app.include_router(analytics_router)
-app.include_router(models_router)
-app.include_router(transactions_router)
-app.include_router(legacy_router)
-app.include_router(ws_router)
-
-
-# =========================================================
-# LOAD ML MODEL
-# =========================================================
-
+log = logging.getLogger("api")
 BASE_DIR = Path(__file__).resolve().parents[1]
-
 STATIC_DIR = BASE_DIR / "static"
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
-if STATIC_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
-    from fastapi.responses import FileResponse
-
-    @app.get("/app/", include_in_schema=False)
-    def dashboard():
-        return FileResponse(STATIC_DIR / "index.html")
-
-# =========================================================
-# Redis / Streaming Configuration
+# The dashboard is same-origin and loads nothing remotely; Swagger UI (/docs) needs a CDN, so it is exempt.
+_CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+        "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+_CSP_EXEMPT = ("/docs", "/redoc", "/openapi.json")
 
 
-settings = get_settings()
+def seed_admin() -> None:
+    """Create the first admin from ADMIN_USERNAME / ADMIN_PASSWORD if (and only if) it does not exist."""
+    s = get_settings()
+    if not s.admin_password:
+        return
+    created = db.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES (%s, %s, 'admin') ON CONFLICT (username) DO NOTHING",
+        (s.admin_username, hash_password(s.admin_password)))
+    if created:
+        log.info("seeded initial admin user", extra={"username": s.admin_username})
 
-REDIS_HOST = settings.redis_host
-REDIS_PORT = settings.redis_port
-REDIS_PASSWORD = settings.redis_password or None
-REDIS_SSL = settings.redis_ssl
-STREAM_NAME = settings.stream_name
-CONSUMER_GROUP = settings.consumer_group
-ALERT_CHANNEL = settings.alert_channel
-# =========================================================
-# Authenticated WebSocket uses the shared Redis alert manager.
 
-async def alert_listener():
-    """Background task: relay Redis pub/sub alerts to WebSocket clients."""
-
-    redis_client = None
-    pubsub = None
-
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    s = get_settings()
+    app.state.redis = get_async_redis()
+    app.state.sync_redis = get_sync_redis()
+    try:                                     # Redis being down at boot must not prevent the API from starting
+        await app.state.redis.ping()
+    except Exception as e:
+        log.warning("Redis unavailable at startup; live features degraded until it returns", extra={"error": str(e)})
     try:
-        redis_client = aioredis.Redis(
-            host=REDIS_HOST,
-            port=REDIS_PORT,
-            password=REDIS_PASSWORD,
-            ssl=REDIS_SSL,
-            decode_responses=True,
-        )
-
-        pubsub = redis_client.pubsub()
-
-        await pubsub.subscribe(ALERT_CHANNEL)
-
-        logger.info(
-            "Subscribed to '%s' for live alert broadcasting",
-            ALERT_CHANNEL,
-        )
-
-        while True:
-            message = await pubsub.get_message(
-                ignore_subscribe_messages=True,
-                timeout=1.0,
-            )
-
-            if message is not None:
-                if message["type"] == "message":
-                    await manager.broadcast(message["data"])
-
-            await asyncio.sleep(0.01)
-
-    except asyncio.CancelledError:
-        logger.info("Alert listener cancelled")
-
-    except Exception:
-        logger.exception("Alert listener stopped")
-
+        await run_in_threadpool(seed_admin)
+    except Exception as e:
+        log.warning("admin seeding skipped (database unavailable?)", extra={"error": type(e).__name__})
+    listener = asyncio.create_task(pubsub_listener(app), name="alert-relay")
+    log.info("SENTINEL API started", extra={"env": s.app_env})
+    try:
+        yield
     finally:
+        listener.cancel()
         try:
-            if pubsub is not None:
-                await pubsub.unsubscribe(ALERT_CHANNEL)
-                await pubsub.aclose()
-        except Exception:
-            pass
-
-        try:
-            if redis_client is not None:
-                await redis_client.aclose()
-        except Exception:
-            pass
-
-        logger.info("Redis alert listener closed")
-
-
-# =========================================================
-# APPLICATION STARTUP / SHUTDOWN
-# =========================================================
-
-
-alert_listener_task = None
-
-
-@app.on_event("startup")
-async def on_startup():
-    global alert_listener_task
-
-    # Async Redis connection for system health and stream monitoring
-    app.state.redis = aioredis.Redis(
-        host=REDIS_HOST,
-        port=REDIS_PORT,
-        password=REDIS_PASSWORD,
-        ssl=REDIS_SSL,
-        decode_responses=True,
-    )
-
-    # Synchronous Redis connection for heartbeat monitoring
-    app.state.sync_redis = redis.Redis(
-        host=REDIS_HOST,
-        port=REDIS_PORT,
-        password=REDIS_PASSWORD,
-        ssl=REDIS_SSL,
-        decode_responses=True,
-    )
-
-    # Verify Redis connectivity
-    await app.state.redis.ping()
-    app.state.sync_redis.ping()
-
-    alert_listener_task = asyncio.create_task(alert_listener())
-
-    logger.info("Redis connections initialized")
-    logger.info("Redis alert listener started")
-
-
-@app.on_event("shutdown")
-async def on_shutdown():
-    global alert_listener_task
-
-    if alert_listener_task is not None:
-        alert_listener_task.cancel()
-
-        try:
-            await alert_listener_task
+            await listener
         except asyncio.CancelledError:
             pass
-
-        logger.info("Redis alert listener stopped")
-
-    if hasattr(app.state, "redis"):
         await app.state.redis.aclose()
-
-    if hasattr(app.state, "sync_redis"):
         app.state.sync_redis.close()
+        db.close_pool()
+        log.info("SENTINEL API stopped")
 
-    logger.info("Redis connections closed")
 
+def create_app() -> FastAPI:
+    s = get_settings()
+    setup_logging(s.log_level)
+    app = FastAPI(
+        title="UPI SENTINEL - Fraud Intelligence API",
+        description="Real-time UPI-style fraud detection: XGBoost, PostgreSQL, Redis Streams, WebSockets.",
+        version="2.0.0", lifespan=lifespan,
+        docs_url="/docs", redoc_url="/redoc",
+    )
+    register_exception_handlers(app)
+    app.add_middleware(CORSMiddleware, allow_origins=s.cors_list, allow_credentials=False,
+                       allow_methods=["GET", "POST", "PUT"], allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+                       expose_headers=["X-Request-ID"], max_age=600)
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        rid = request.headers.get("x-request-id", "")
+        request.state.request_id = rid if _REQUEST_ID_RE.match(rid) else uuid.uuid4().hex
+        t0 = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            log.exception("unhandled error", extra={"path": request.url.path, "request_id": request.state.request_id})
+            response = internal_error_response(request)
+        ms = (time.perf_counter() - t0) * 1000
+        api_latency.record(ms, response.status_code)
+        h = response.headers
+        h["X-Request-ID"] = request.state.request_id
+        h["X-Content-Type-Options"] = "nosniff"
+        h["X-Frame-Options"] = "DENY"
+        h["Referrer-Policy"] = "no-referrer"
+        h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        h["Cache-Control"] = "no-cache" if request.url.path.startswith("/static") else "no-store"
+        if not request.url.path.startswith(_CSP_EXEMPT):
+            h["Content-Security-Policy"] = _CSP
+        if s.app_env == "production":
+            h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        if request.url.path not in ("/health", "/system/health"):
+            log.info("request", extra={"method": request.method, "path": request.url.path,
+                                       "status": response.status_code, "ms": round(ms, 1),
+                                       "request_id": request.state.request_id})
+        return response
+
+    for r in (legacy.router, auth.router, settings_router.router, dashboard.router, system.router,
+              analytics.router, models.router, transactions.router, ws_router):
+        app.include_router(r)
+
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+        @app.get("/app", include_in_schema=False)
+        def dashboard_redirect():
+            return RedirectResponse("/app/")
+
+        @app.get("/app/", include_in_schema=False)
+        def dashboard_page():
+            return FileResponse(STATIC_DIR / "index.html")
+    return app
+
+
+app = create_app()
+__all__ = ["app", "create_app", "manager", "get_async_redis", "get_sync_redis"]

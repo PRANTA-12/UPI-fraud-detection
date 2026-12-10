@@ -1,38 +1,47 @@
+# Environment and secrets
 .env
 .env.*
 !.env.example
+secrets/
+*.pem
+*.key
+# Python
 .venv/
+.venv-*/
 venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 .ipynb_checkpoints/
+# IDE / OS
 .vscode/
+.idea/
 .DS_Store
 Thumbs.db
+# Logs, temp, backups
+*.log
+*.bak
+*.backup
+db-backups/
+redis-backups/
+*.dump
+*.rdb
+*.aof
+*.tar.gz
+*.zip
+# Local data and tracking
 creditcard.csv
 mlruns/
 mlflow.db
-*.log
-*.dump
+# Local audit dumps
+audit_*.txt
+audit_*.csv
+# Legacy pickles (new models are native JSON under models/versions/)
 *.pkl
-!models/features.pkl
-!models/fraud_model.pkl
-!models/versions/**/*.pkl
 
-
-# Local database and Redis backups
-db-backups/
-redis-backups/
+# Local Redis recovery files
 redis-recovery-copy/
-*.rdb
-*.bak
-redis_backup.tar.gz
-# Generated local audit files
-audit_backend_source.txt
-audit_frontend_source.txt
-audit_infrastructure_source.txt
-audit_inventory.csv
-# Local archive files
-ml.zip
-tests.zip

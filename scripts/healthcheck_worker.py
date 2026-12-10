@@ -1,39 +1,29 @@
-import os
+"""Container health check for the stream workers: exits 0 only if a fresh heartbeat exists.
+
+    python scripts/healthcheck_worker.py consumer|producer
+"""
 import sys
+from pathlib import Path
 
-WORKERS = {
-    "consumer": "streaming.consumer",
-    "producer": "streaming.producer",
-}
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core.redis_client import get_sync_redis  # noqa: E402
+from streaming.common import read_heartbeats  # noqa: E402
+
+MAX_AGE_S = 15
 
 
-def worker_is_running(worker_name: str) -> bool:
-    module = WORKERS.get(worker_name)
-
-    if module is None:
-        return False
-
-    for pid in os.listdir("/proc"):
-        if not pid.isdigit():
-            continue
-
-        try:
-            with open(f"/proc/{pid}/cmdline", "rb") as process_file:
-                command = process_file.read().replace(b"\0", b" ").decode(
-                    errors="ignore"
-                )
-
-            if "python" in command and f"-m {module}" in command:
-                return True
-
-        except (FileNotFoundError, PermissionError, ProcessLookupError):
-            continue
-
-    return False
+def main(role: str) -> int:
+    try:
+        beats = read_heartbeats(get_sync_redis(), role)
+    except Exception as e:  # Redis unreachable
+        print(f"unhealthy: {type(e).__name__}", file=sys.stderr)
+        return 1
+    # every replica shares the Redis key space, so require *any* fresh beat for this role
+    return 0 if any(b["age_s"] < MAX_AGE_S for b in beats) else 1
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(2)
-
-    sys.exit(0 if worker_is_running(sys.argv[1]) else 1)
+    if len(sys.argv) != 2 or sys.argv[1] not in ("consumer", "producer"):
+        sys.exit("usage: healthcheck_worker.py consumer|producer")
+    sys.exit(main(sys.argv[1]))

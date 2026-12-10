@@ -16,6 +16,10 @@ def _body(request: Request, detail, code: str) -> dict:
     return {"detail": detail, "code": code, "request_id": getattr(request.state, "request_id", None)}
 
 
+def internal_error_response(request: Request) -> JSONResponse:
+    return JSONResponse(_body(request, "Internal server error", "internal_error"), status_code=500)
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def http_exc(request: Request, exc: StarletteHTTPException):
@@ -40,4 +44,4 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):
         log.exception("unhandled error", extra={"path": request.url.path})
-        return JSONResponse(_body(request, "Internal server error", "internal_error"), status_code=500)
+        return internal_error_response(request)

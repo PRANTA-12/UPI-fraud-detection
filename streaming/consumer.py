@@ -16,6 +16,7 @@ import time
 from datetime import datetime, timezone
 
 import pandas as pd
+import psycopg2
 import redis
 
 from core import db
@@ -34,6 +35,11 @@ SOURCE = "stream"
 MODEL_NAME = "XGBoost-Streaming"      # kept from the original project so old queries/filters still work
 
 
+# Infrastructure failures say nothing about the message itself: they must never consume the retry budget
+# (otherwise a 3-minute database outage would dead-letter perfectly valid transactions).
+INFRA_ERRORS = (psycopg2.OperationalError, psycopg2.InterfaceError, redis.ConnectionError, redis.TimeoutError)
+
+
 class PoisonMessage(Exception):
     """Message can never succeed (bad JSON / missing fields) - dead-letter immediately."""
 
@@ -47,6 +53,7 @@ class Consumer:
         self._stop = False
         self._last_reclaim = 0.0
         self._last_model_check = 0.0
+        self._infra_down = False
         self.bundle = self.store.get()
 
     # ---- setup / helpers --------------------------------------------------------------------
@@ -114,7 +121,10 @@ class Consumer:
                  "processed_at": saved["processed_at"].isoformat(), "latency_ms": round(latency_ms, 2),
                  "inference_ms": round(inference_ms, 3), "alert": bool(pred),
                  "actual_class": payload.get("actual_class")}     # label exists only for replayed history
-        self.r.publish(self.s.alert_channel, json.dumps(event))
+        try:                                           # the prediction is already durable; alerting is best-effort
+            self.r.publish(self.s.alert_channel, json.dumps(event))
+        except redis.RedisError as e:
+            log.warning("alert publish failed", extra={"transaction_id": tid, "error": str(e)})
         return "ok"
 
     def dead_letter(self, msg_id: str, fields: dict, error: str, deliveries: int) -> None:
@@ -150,7 +160,11 @@ class Consumer:
             self.dead_letter(msg_id, fields, str(e), deliveries)
         except Exception as e:
             self.failed += 1
-            if deliveries >= self.s.max_retries:
+            if isinstance(e, INFRA_ERRORS):
+                self._infra_down = True
+                log.error("infrastructure unavailable; message kept pending (retry budget not consumed)",
+                          extra={"msg_id": msg_id, "error": type(e).__name__})
+            elif deliveries >= self.s.max_retries:
                 self.dead_letter(msg_id, fields, f"max retries exceeded: {e}", deliveries)
             else:
                 log.error("processing failed; will be retried", extra={"msg_id": msg_id, "error": str(e),
@@ -185,6 +199,9 @@ class Consumer:
                 n += 1
         heartbeat(self.r, "consumer", self.s.consumer_name, processed=self.processed, failed=self.failed,
                   dead_lettered=self.dead, duplicates=self.duplicates, model_version=self.bundle.version)
+        if self._infra_down:                           # back off instead of hammering a dead dependency
+            self._infra_down = False
+            time.sleep(3)
         return n
 
     def run(self) -> None:

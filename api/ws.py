@@ -1,5 +1,5 @@
 
-"""WebSocket fan-out using short-lived, single-use Redis tickets."""
+"""WebSocket fan-out. Clients authenticate with a short-lived, single-use Redis ticket (POST /auth/ws-ticket)."""
 import asyncio
 import json
 import logging
@@ -12,14 +12,6 @@ from core.security import ROLE_RANK
 log = logging.getLogger("api.ws")
 router = APIRouter()
 MAX_CONNECTIONS = 200
-
-CONSUME_TICKET = """
-local value = redis.call('GET', KEYS[1])
-if value then
-    redis.call('DEL', KEYS[1])
-end
-return value
-"""
 
 
 class ConnectionManager:
@@ -82,7 +74,7 @@ async def live(ws: WebSocket, ticket: str | None = None):
 
         try:
             key = f"sentinel:ws_ticket:{ticket}"
-            raw = await ws.app.state.redis.eval(CONSUME_TICKET, 1, key)
+            raw = await ws.app.state.redis.getdel(key)       # atomic single-use: a ticket works exactly once
 
             if not raw:
                 await ws.accept()

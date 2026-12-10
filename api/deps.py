@@ -1,9 +1,8 @@
 import json
 import logging
 from datetime import datetime
-from typing import Literal
 
-from fastapi import Depends, HTTPException, Query, Request
+from fastapi import HTTPException, Query, Request
 
 from core import db
 from core.platform_settings import PlatformSettings, load_settings

@@ -5,14 +5,16 @@ import socket
 from functools import lru_cache
 from urllib.parse import quote
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from typing import Literal
+
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
-    app_env: str = "development"          # development | production | test
+    app_env: Literal["development", "production", "test"] = "development"
     log_level: str = "INFO"
 
     # --- database (DATABASE_URL wins, e.g. for Neon; otherwise the DB_* vars you already use)
@@ -24,10 +26,13 @@ class Settings(BaseSettings):
     db_password: str = Field("", validation_alias=AliasChoices("DB_PASSWORD", "POSTGRES_PASSWORD"))
     db_sslmode: str = "prefer"
     db_pool_max: int = 10
+    db_force_ipv4: bool = False           # set true on networks where the DB host resolves to unreachable IPv6
+    db_statement_timeout_ms: int = 15_000 # protects the API from runaway dashboard queries
 
     # --- redis / streaming
     redis_host: str = "redis"
     redis_port: int = 6379
+    redis_username: str = "default"
     redis_password: str | None = None
     redis_ssl: bool = False
     stream_name: str = "transactions_stream"
@@ -37,28 +42,25 @@ class Settings(BaseSettings):
     consumer_name: str = Field(default_factory=socket.gethostname)
     producer_min_delay_ms: int = 200
     producer_max_delay_ms: int = 1500
+    producer_fraud_boost: float = Field(0.03, ge=0, le=1)
+    producer_replay_from: Literal["heldout", "all"] = "heldout"
     stream_maxlen: int = 200_000
     max_retries: int = 5                  # deliveries before a message is dead-lettered
     retry_idle_ms: int = 30_000           # a pending message idle this long is re-claimed
 
     # --- security
     jwt_secret: str = ""
-    jwt_algorithm: str = "HS256"
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
     access_token_minutes: int = 60
     admin_username: str = "admin"
     admin_password: str | None = None
     auth_required: bool = True            # protects the NEW dashboard APIs
     ws_require_auth: bool = True          # /ws/live needs ?token=<jwt>
     legacy_endpoints_public: bool = True  # keeps GET /, /health, /stream/status, POST /predict open
-    cors_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
+    cors_origins: str = "http://localhost:8001,http://127.0.0.1:8001"
 
     models_dir: str = "models"
     mlflow_tracking_uri: str = "sqlite:///mlflow.db"
-
-    @field_validator("jwt_secret")
-    @classmethod
-    def _secret_len(cls, v: str, info):
-        return v
 
     @model_validator(mode="after")
     def _validate(self):
@@ -68,6 +70,9 @@ class Settings(BaseSettings):
                                  "(generate: python -c \"import secrets; print(secrets.token_urlsafe(48))\")")
         if self.app_env == "production" and not self.auth_required:
             raise ValueError("AUTH_REQUIRED=false is not allowed when APP_ENV=production")
+        if self.app_env == "production" and self.legacy_endpoints_public:
+            raise ValueError("LEGACY_ENDPOINTS_PUBLIC=true is not allowed when APP_ENV=production "
+                             "(POST /predict and /stream/status would be unauthenticated)")
         if self.producer_min_delay_ms > self.producer_max_delay_ms:
             raise ValueError("PRODUCER_MIN_DELAY_MS must be <= PRODUCER_MAX_DELAY_MS")
         return self

@@ -8,12 +8,12 @@ Demo sampling: with probability PRODUCER_FRAUD_BOOST the next event is a not-yet
 pure sequential replay would show a fraud alert only every ~10 minutes. The boost is published
 in the heartbeat so the dashboard can disclose that the live fraud share is inflated.
 """
-import json
 import logging
-import os
 import random
 import signal
 import time
+
+import redis
 
 from core import db
 from core.config import get_settings
@@ -56,8 +56,8 @@ def heldout_cutoff() -> float | None:
 def run(max_events: int | None = None) -> int:
     s = get_settings()
     r = get_sync_redis()
-    boost = float(os.getenv("PRODUCER_FRAUD_BOOST", "0.03"))
-    mode = os.getenv("PRODUCER_REPLAY_FROM", "heldout").lower()          # heldout | all
+    boost = s.producer_fraud_boost
+    mode = s.producer_replay_from                                        # heldout | all
     cutoff = heldout_cutoff() if mode == "heldout" else None
     if mode == "heldout" and cutoff is None:
         log.warning("active model has no train_time_max; replaying all rows (live metrics will include training data)")
@@ -82,7 +82,12 @@ def run(max_events: int | None = None) -> int:
             log.info("replay finished - all transactions were produced")
             time.sleep(5)
             continue
-        r.xadd(s.stream_name, encode_event(row), maxlen=s.stream_maxlen, approximate=True)
+        try:
+            r.xadd(s.stream_name, encode_event(row), maxlen=s.stream_maxlen, approximate=True)
+        except redis.ConnectionError as e:                               # Redis restarting: wait, do not crash
+            log.error("redis unavailable, retrying", extra={"error": str(e)})
+            time.sleep(3)
+            continue
         if boosted:
             r.sadd(FRAUD_SENT_KEY, row["transaction_id"])
         else:

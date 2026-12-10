@@ -37,7 +37,7 @@ out to connected browsers at `/ws/live?token=<JWT>` (invalid token → close 440
 
 ## Operating it
 ```bash
-curl localhost:8000/stream/status                         # stream length, groups, DLQ size (original endpoint)
+curl localhost:8001/stream/status                         # stream length, groups, DLQ size (original endpoint)
 docker compose up -d --scale consumer=3                   # more throughput
 docker compose exec redis redis-cli -a "$REDIS_PASSWORD" XRANGE transactions_stream:dlq - +     # inspect failures
 ```

@@ -22,7 +22,7 @@ def r(fake_server):
 @pytest.fixture()
 def consumer(env, r):
     s = S().model_copy(update={"max_retries": 2, "retry_idle_ms": 0, "consumer_name": "c-test"})
-    c = Consumer(r, ModelStore("models"), s); c.ensure_group()
+    c = Consumer(r, ModelStore(), s); c.ensure_group()
     return c
 
 
@@ -94,7 +94,7 @@ def test_recovers_after_transient_failure(consumer, r, monkeypatch):
 
 
 def test_multiple_consumers_share_work_without_overlap(env, r):
-    mk = lambda name: Consumer(r, ModelStore("models"), S().model_copy(update={"consumer_name": name}))
+    mk = lambda name: Consumer(r, ModelStore(), S().model_copy(update={"consumer_name": name}))
     a, b = mk("a"), mk("b"); a.ensure_group()
     for i in range(1, 21):
         publish(r, i)
@@ -122,7 +122,7 @@ def test_producer_emits_replayed_rows_in_order(env, r, monkeypatch):
     import streaming.producer as prod
     monkeypatch.setattr(prod, "get_sync_redis", lambda: r)
     monkeypatch.setattr(prod.time, "sleep", lambda s: None)
-    monkeypatch.setenv("PRODUCER_FRAUD_BOOST", "0"); monkeypatch.setenv("PRODUCER_REPLAY_FROM", "all")
+    monkeypatch.setattr(prod, "get_settings", lambda: S().model_copy(update={"producer_fraud_boost": 0.0, "producer_replay_from": "all"}))
     assert prod.run(max_events=5) == 5
     msgs = r.xrange(S().stream_name)
     ids = [json.loads(m[1]["data"])["transaction_id"] for m in msgs]
@@ -135,7 +135,7 @@ def test_producer_replays_only_the_held_out_period_by_default(env, r, monkeypatc
     import streaming.producer as prod
     monkeypatch.setattr(prod, "get_sync_redis", lambda: r); monkeypatch.setattr(prod.time, "sleep", lambda s: None)
     monkeypatch.setattr(prod, "heldout_cutoff", lambda: 2500.0)            # test rows have time = id * 100  =>  id >= 26
-    monkeypatch.setenv("PRODUCER_FRAUD_BOOST", "0"); monkeypatch.setenv("PRODUCER_REPLAY_FROM", "heldout")
+    monkeypatch.setattr(prod, "get_settings", lambda: S().model_copy(update={"producer_fraud_boost": 0.0, "producer_replay_from": "heldout"}))
     prod.run(max_events=3)
     ids = [json.loads(m[1]["data"])["transaction_id"] for m in r.xrange(S().stream_name)]
     assert ids == [26, 27, 28]

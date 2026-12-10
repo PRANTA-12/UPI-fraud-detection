@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.deps import current_settings
 from core import db
-from core.features import FEATURE_COLUMNS, RAW_COLUMNS, build_features
+from core.features import RAW_COLUMNS, build_features
 from core.model_store import ModelNotAvailable, get_store
 from core.platform_settings import PlatformSettings
 from core.security import require_role

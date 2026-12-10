@@ -6,6 +6,7 @@
 """
 import os
 import tempfile
+from pathlib import Path
 
 import fakeredis
 import fakeredis.aioredis
@@ -13,9 +14,22 @@ import numpy as np
 import psycopg2
 import pytest
 
-os.environ.update({"APP_ENV": "test", "JWT_SECRET": "t" * 40, "ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": "Admin-test-pass-1",
-                   "LOG_LEVEL": "WARNING", "STREAM_NAME": "test_stream", "DLQ_STREAM_NAME": "test_stream:dlq",
-                   "CONSUMER_GROUP": "test_group", "ALERT_CHANNEL": "test_alerts", "MODELS_DIR": "models"})
+os.environ.update({
+    "APP_ENV": "test",
+    "JWT_SECRET": "t" * 40,
+    "ADMIN_USERNAME": "admin",
+    "ADMIN_PASSWORD": "Admin-test-pass-1",
+    "LEGACY_ENDPOINTS_PUBLIC": "true",
+    "LOG_LEVEL": "WARNING",
+    "STREAM_NAME": "test_stream",
+    "DLQ_STREAM_NAME": "test_stream:dlq",
+    "CONSUMER_GROUP": "test_group",
+    "ALERT_CHANNEL": "test_alerts"
+})
+
+# Hermetic, SYNTHETIC model registry (see tests/fixture_models.py): tests never touch ./models or the dataset.
+from tests.fixture_models import build_models  # noqa: E402
+os.environ["MODELS_DIR"] = str(build_models(Path(tempfile.mkdtemp(prefix="upi_models_"))))
 
 V = [f"v{i}" for i in range(1, 29)]
 

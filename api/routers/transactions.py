@@ -2,7 +2,7 @@ import math
 from typing import Literal
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from starlette.concurrency import run_in_threadpool
 
 from api.deps import DateRange, PageParams, current_settings
@@ -16,6 +16,8 @@ from core.risk import risk_case_sql, risk_level
 from core.security import require_role
 
 router = APIRouter(prefix="/transactions", tags=["investigation"], dependencies=[Depends(require_role("viewer"))])
+
+TxnId = Path(..., gt=0, le=2_147_483_647, description="Transaction ID (positive 32-bit integer)")
 
 SORT_COLUMNS = {"processed_at": "lp.processed_at", "fraud_probability": "lp.fraud_probability",
                 "amount": "t.amount", "transaction_id": "lp.transaction_id", "latency_ms": "lp.latency_ms"}
@@ -58,7 +60,7 @@ def list_transactions(
 
 
 @router.get("/{transaction_id}")
-def investigate(transaction_id: int, ps: PlatformSettings = Depends(current_settings)):
+def investigate(transaction_id: int = TxnId, ps: PlatformSettings = Depends(current_settings)):
     raw = fetch_transaction(transaction_id)
     if raw is None:
         raise HTTPException(404, f"Transaction ID {transaction_id} not found")
@@ -80,7 +82,7 @@ def investigate(transaction_id: int, ps: PlatformSettings = Depends(current_sett
 
 
 @router.get("/{transaction_id}/explain")
-async def explain(transaction_id: int, version: str | None = Query(None, max_length=32), top: int = Query(10, ge=1, le=40)):
+async def explain(transaction_id: int = TxnId, version: str | None = Query(None, max_length=32), top: int = Query(10, ge=1, le=40)):
     def work():
         raw = fetch_transaction(transaction_id)
         if raw is None:
@@ -93,14 +95,11 @@ async def explain(transaction_id: int, version: str | None = Query(None, max_len
         out["method_note"] = ("Exact TreeSHAP contributions in log-odds space: positive values push the score "
                               "toward fraud, negative values toward legitimate. Features are anonymised.")
         return out
-    try:
-        return await run_in_threadpool(work)
-    except FileNotFoundError:
-        raise HTTPException(404, "Model version not found")
+    return await run_in_threadpool(work)         # ModelNotAvailable -> 503 via the central handler
 
 
 @router.get("/{transaction_id}/compare")
-async def compare_versions(transaction_id: int, ps: PlatformSettings = Depends(current_settings)):
+async def compare_versions(transaction_id: int = TxnId, ps: PlatformSettings = Depends(current_settings)):
     def work():
         raw = fetch_transaction(transaction_id)
         if raw is None:

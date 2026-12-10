@@ -83,7 +83,10 @@ export async function mount(root, ctx) {
                 min: -5,
                 max: 5,
                 ticks: {
-                  stepSize: 1
+                  stepSize: 1,
+                  callback: function(value) {
+                    return Number(value).toFixed(1);
+                  }
                 },
                 grid: {
                   color: COLORS.grid

@@ -14,7 +14,7 @@ export async function mount(root, ctx) {
   let preset = 60, from = "", to = "";
   const hosts = Object.fromEntries(["summary", "insights", "cmLive", "dist", "trend", "hourly", "amount", "prob", "hr", "pr", "roc", "prc"].map((k) => [k, el("div", {})]));
   const dateParams = () => {
-    const mv = {};
+    const mv = { model_version: ctx.activeVersion };
     if (from || to) return { ...mv, date_from: from ? new Date(from).toISOString() : undefined, date_to: to ? new Date(to).toISOString() : undefined };
     return preset ? { ...mv, date_from: new Date(Date.now() - preset * 60000).toISOString() } : mv;
   };
@@ -67,12 +67,7 @@ export async function mount(root, ctx) {
     });
     section(hosts.prob, () => api("/analytics/probability-distribution", { params: p }), (d) => {
       if (!live()) return;
-      chartInto(hosts.prob, { type: "bar", ariaLabel: "Probability distribution", data: { labels: d.bins.map((b) => b.from.toFixed(2)), datasets: [{ label: "Predictions", data: d.bins.map((b) => b.count), backgroundColor: "rgba(79,140,255,.6)" }, { label: "Actual fraud", data: d.bins.map((b) => b.actual_fraud), backgroundColor: COLORS.violet }] }, options: {
-  scales: {
-    x: axisOpts(),
-    y: axisOpts({ beginAtZero: true })
-  }
-} });
+      chartInto(hosts.prob, { type: "bar", ariaLabel: "Probability distribution", data: { labels: d.bins.map((b) => b.from.toFixed(2)), datasets: [{ label: "Predictions", data: d.bins.map((b) => b.count), backgroundColor: "rgba(79,140,255,.6)" }, { label: "Actual fraud", data: d.bins.map((b) => b.actual_fraud), backgroundColor: COLORS.violet }] }, options: { scales: { x: axisOpts(), y: { ...axisOpts(), type: "logarithmic", min: 0.8 } } } });
     });
     section(hosts.hr, () => api("/analytics/high-risk-patterns", { params: p }), (d) => {
       if (!live()) return; if (!d.count) return clear(hosts.hr).append(emptyState("No high-risk transactions in this range"));

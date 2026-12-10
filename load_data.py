@@ -8,12 +8,13 @@ Fixes over the original:
 
 Usage:
     python load_data.py                       # uses DB_* env vars, CSV at /app/creditcard.csv
-    python load_data.py --csv creditcard.csv --database-url "postgresql://..."
+    python load_data.py --csv creditcard.csv --database-url "postgresql://..."   # e.g. Neon
 """
 import argparse
 import io
 import os
 import sys
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
 import psycopg2
@@ -22,6 +23,15 @@ EXPECTED_ROWS = 284_807
 COLUMNS = ["transaction_time", "amount", *[f"v{i}" for i in range(1, 29)], "actual_class"]
 RENAME = {"Time": "transaction_time", "Amount": "amount", "Class": "actual_class",
           **{f"V{i}": f"v{i}" for i in range(1, 29)}}
+
+
+def clean_url(url: str) -> str:
+    """Neon-style URLs: drop channel_binding (unsupported by psycopg2) and default to sslmode=require."""
+    p = urlsplit(url)
+    q = [(k, v) for k, v in parse_qsl(p.query) if k.lower() != "channel_binding"]
+    if not any(k == "sslmode" for k, _ in q):
+        q.append(("sslmode", "require"))
+    return urlunsplit((p.scheme, p.netloc, p.path, urlencode(q), p.fragment))
 
 
 def dsn_from_env() -> str:
@@ -72,4 +82,4 @@ if __name__ == "__main__":
     ap.add_argument("--csv", default=os.getenv("CSV_PATH", "/app/creditcard.csv"))
     ap.add_argument("--database-url", default=os.getenv("DATABASE_URL"))
     a = ap.parse_args()
-    load(a.csv, a.database_url or dsn_from_env())
+    load(a.csv, clean_url(a.database_url) if a.database_url else dsn_from_env())

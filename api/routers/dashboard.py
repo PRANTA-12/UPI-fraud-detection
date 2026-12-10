@@ -35,6 +35,7 @@ def _kpis(high_min: float, df, dt, mv, active, cutoff):
                count(*) FILTER (WHERE lp.predicted_class = 1 AND t.actual_class = 0) AS fp,
                count(*) FILTER (WHERE lp.predicted_class = 0 AND t.actual_class = 1) AS fn,
                COALESCE(sum(t.amount), 0)::float8 AS total_amount,
+               avg(t.amount)::float8 AS avg_amount,
                COALESCE(sum(t.amount) FILTER (WHERE lp.predicted_class = 1), 0)::float8 AS flagged_amount,
                {ho_sql}
         {BASE} {w}""", [high_min, *ho_params, *params])
@@ -60,7 +61,7 @@ def _kpis(high_min: float, df, dt, mv, active, cutoff):
                          "false_alarms": fp,
                          "detection_rate": (tp / c["actual_fraud"]) if c["actual_fraud"] else None,
                          "precision": (tp / (tp + fp)) if (tp + fp) else None},
-        "amounts": {"total": c["total_amount"], "flagged": c["flagged_amount"], "unit": "dataset currency units"},
+        "amounts": {"total": c["total_amount"], "average": c["avg_amount"], "flagged": c["flagged_amount"], "unit": "dataset currency units"},
         "performance": {"throughput_tps_60s": (perf["last_60s"] or 0) / 60.0,
                         "avg_latency_ms_15m": perf["avg_latency"], "p95_latency_ms_15m": perf["p95_latency"],
                         "avg_inference_ms_15m": perf["avg_inference"],

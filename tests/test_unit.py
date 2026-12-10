@@ -1,10 +1,10 @@
-import math
+﻿import math
 
 import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-from core.features import FEATURE_COLUMNS, RAW_COLUMNS, build_features
+from core.features import FEATURE_COLUMNS, build_features
 from core.platform_settings import PlatformSettings
 from core.risk import risk_case_sql, risk_level
 

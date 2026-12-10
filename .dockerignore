@@ -1,10 +1,12 @@
 .git/
 .github/
 .venv/
+.venv-*/
 venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
 .env
 .env.*
 !.env.example
@@ -17,21 +19,10 @@ docs/
 .vscode/
 *.dump
 *.pkl
-!models/features.pkl
-!models/fraud_model.pkl
-!models/versions/**/*.pkl# Never include local database or Redis backups
+*.bak
+*.zip
+*.tar.gz
+*.rdb
 db-backups/
 redis-backups/
-redis-recovery-copy/
-*.rdb
-*.bak
-*.dump
-redis_backup.tar.gz
-# Local audit artifacts
-audit_backend_source.txt
-audit_frontend_source.txt
-audit_infrastructure_source.txt
-audit_inventory.csv
-# Local archives
-ml.zip
-tests.zip
+audit_*

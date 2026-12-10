@@ -15,6 +15,7 @@ _bearer = HTTPBearer(auto_error=False)
 
 
 def hash_password(password: str) -> str:
+    """bcrypt only uses the first 72 bytes; longer inputs are truncated consistently by hash and verify."""
     return bcrypt.hashpw(password.encode()[:72], bcrypt.gensalt(rounds=12)).decode()
 
 
@@ -97,12 +98,21 @@ def require_role(minimum: str):
 
 
 def legacy_guard(minimum: str = "viewer"):
-    """Legacy endpoints stay public unless LEGACY_ENDPOINTS_PUBLIC=false."""
+    """Legacy endpoints stay public unless LEGACY_ENDPOINTS_PUBLIC=false.
+
+    Returns the authenticated User when a valid token is supplied (so the caller can be audited),
+    otherwise None for anonymous access on a public deployment.
+    """
     inner = require_role(minimum)
 
-    def dep(request: Request, creds: HTTPAuthorizationCredentials | None = Depends(_bearer)):
+    def dep(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)):
         if get_settings().legacy_endpoints_public:
-            return None
+            if creds is None:
+                return None
+            try:
+                return User(decode_token(creds.credentials))
+            except jwt.PyJWTError:
+                return None
         return inner(creds)
     return dep
 

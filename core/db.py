@@ -1,8 +1,10 @@
 """PostgreSQL access: one pooled connection factory, parameterised queries only."""
 from __future__ import annotations
 
+import socket
 import threading
 from contextlib import contextmanager
+from urllib.parse import urlparse
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
@@ -14,39 +16,32 @@ _pool: ThreadedConnectionPool | None = None
 _lock = threading.Lock()
 
 
+def connect_kwargs(with_timeout: bool = True) -> dict:
+    """Extra libpq options shared by the app pool and Alembic.
+
+    DB_FORCE_IPV4=true pins the connection to the host's IPv4 address (the original `hostaddr` workaround
+    for networks with broken IPv6). The hostname is kept for TLS verification. Off by default.
+    """
+    s = get_settings()
+    kw: dict = {"connect_timeout": 15}
+    if with_timeout:                         # migrations disable it: index builds / backfills may be slow
+        kw["options"] = f"-c statement_timeout={int(s.db_statement_timeout_ms)}"
+    if s.db_force_ipv4:
+        parsed = urlparse(s.dsn)
+        if parsed.hostname:
+            infos = socket.getaddrinfo(parsed.hostname, parsed.port or 5432, family=socket.AF_INET,
+                                       type=socket.SOCK_STREAM)
+            kw["hostaddr"] = infos[0][4][0]
+    return kw
+
 
 def get_pool() -> ThreadedConnectionPool:
     global _pool
-
     with _lock:
         if _pool is None:
             s = get_settings()
-
-            # Resolve an IPv4 address for cloud PostgreSQL services.
-            import socket
-
-            addresses = socket.getaddrinfo(
-                s.db_host,
-                s.db_port,
-                family=socket.AF_INET,
-                type=socket.SOCK_STREAM,
-            )
-
-            if not addresses:
-                raise RuntimeError("Could not resolve PostgreSQL IPv4 address")
-
-            ipv4_address = addresses[0][4][0]
-
-            _pool = ThreadedConnectionPool(
-                1,
-                s.db_pool_max,
-                s.dsn,
-                connect_timeout=15,
-                hostaddr=ipv4_address,
-            )
-
+            _pool = ThreadedConnectionPool(1, s.db_pool_max, s.dsn, **connect_kwargs())
         return _pool
-
 
 
 def close_pool() -> None:
@@ -57,60 +52,35 @@ def close_pool() -> None:
             _pool = None
 
 
-
-
-
 @contextmanager
 def get_conn():
+    """Yield a pooled connection; commit on success, roll back on error, discard broken connections."""
     pool = get_pool()
-    conn = None
-    discard = False
-
-    # Get a usable connection without an extra SELECT 1.
-    for attempt in range(2):
-        conn = pool.getconn()
-
-        if not conn.closed:
-            break
-
+    conn = pool.getconn()
+    if conn.closed:                          # stale connection left in the pool: replace it once
         pool.putconn(conn, close=True)
-        conn = None
-
-        if attempt == 1:
-            raise psycopg2.InterfaceError(
-                "Could not obtain an open database connection"
-            )
-
+        conn = pool.getconn()
+    discard = False
     try:
         yield conn
         conn.commit()
-
     except (psycopg2.OperationalError, psycopg2.InterfaceError):
         discard = True
-        if conn is not None and not conn.closed:
-            try:
-                conn.rollback()
-            except psycopg2.Error:
-                pass
+        _safe_rollback(conn)
         raise
-
     except Exception:
-        if conn is not None and not conn.closed:
-            try:
-                conn.rollback()
-            except psycopg2.Error:
-                pass
+        _safe_rollback(conn)
         raise
-
     finally:
-        if conn is not None:
-            pool.putconn(
-                conn,
-                close=discard or bool(conn.closed)
-            )
+        pool.putconn(conn, close=discard or bool(conn.closed))
 
 
-
+def _safe_rollback(conn) -> None:
+    if not conn.closed:
+        try:
+            conn.rollback()
+        except psycopg2.Error:
+            pass
 
 
 def query_all(sql: str, params=None) -> list[dict]:

@@ -1,4 +1,3 @@
-import math
 
 import pandas as pd
 import pytest
@@ -10,7 +9,7 @@ from core.repository import fetch_transaction
 
 @pytest.fixture(scope="module")
 def bundle():
-    return ModelStore("models").get()
+    return ModelStore().get()
 
 
 def test_registry_and_metadata(bundle):
@@ -42,4 +41,4 @@ def test_explanation_is_exact_and_sorted(env, bundle):
 
 def test_unknown_version_errors():
     with pytest.raises(ModelNotAvailable):
-        ModelStore("models").get("v999")
+        ModelStore().get("v999")
