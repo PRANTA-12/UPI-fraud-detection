@@ -92,7 +92,7 @@ The following results are documented for the current model evaluation.
 | Logistic Regression | 75.3% | 91.9% | 2.3% |
 | Random Forest | 79.9% | 71.6% | 98.1% |
 | XGBoost (default) | 79.2% | 75.7% | 81.2% |
-| **XGBoost (deployed)** | **78.6%** | **75.7%** | **78.9%** |
+| **XGBoost (deployed)** | **78.6%** | **75.7%** | **76.7%** |
 
 ### Deployed model metrics
 
