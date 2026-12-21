@@ -31,4 +31,4 @@ USER sentinel
 EXPOSE 8000
 
 # PORT defaults to 8000 (platforms such as Render inject their own).
-CMD ["sh", "-c", "exec uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]
+CMD ["sh", "-c", "python -m alembic upgrade head && exec uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]
