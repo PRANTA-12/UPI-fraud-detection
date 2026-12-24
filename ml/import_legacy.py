@@ -1,13 +1,3 @@
-"""Import a legacy pickled sklearn-API XGBoost model as an additional, NON-active model version.
-
-    python -m ml.import_legacy --model fraud_model.pkl --features features.pkl
-
-* Converts the pickle to XGBoost's portable JSON once (pickles are version-fragile and unsafe to load from
-  untrusted sources - only run this on a file you created) and verifies the converted model scores identically.
-* Registers it as version "legacy" (threshold 0.5, as the original API used). The active version is not changed.
-* Writes NO evaluation metrics: its training split is unknown, and it scores near-perfectly on rows it appears to have
-  trained on, so any metric computed on this dataset would be misleading.
-"""
 import argparse
 import json
 import os
