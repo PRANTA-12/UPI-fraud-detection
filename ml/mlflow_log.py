@@ -1,10 +1,4 @@
-"""Log a saved model version (params, metrics, artifacts) to MLflow.
 
-    python -m ml.mlflow_log v1
-
-Tracking URI comes from MLFLOW_TRACKING_URI (default: local SQLite file ./mlflow.db).
-In docker-compose the optional `mlflow` service (profile `mlops`) provides a tracking server + UI.
-"""
 import json
 import os
 import sys
